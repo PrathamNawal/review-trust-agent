@@ -13,6 +13,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from trust_model import features
+from trust_model.metrics import cutoff_for_accuracy
 
 ACCURACY_TARGET = 0.86  # the goal is 85%; one point of margin because the filtered share moves by year
 FOLDS = 5
@@ -35,22 +36,6 @@ def _trees():
 
 
 LEARNERS = {"logistic": (_logistic,), "lightgbm": (_trees,), "blend": (_logistic, _trees)}
-
-
-def pick_cutoff(scores, labels, accuracy=ACCURACY_TARGET) -> float:
-    """Lowest cutoff (most recall) whose accuracy still reaches `accuracy`; flag when score >= cutoff.
-
-    If no cutoff reaches it, the most accurate one.
-    """
-    scores, labels = np.asarray(scores, float), np.asarray(labels, int)
-    order = np.argsort(-scores, kind="stable")
-    scores, labels = scores[order], labels[order]
-    # accuracy when flagging everything down to each position, only where the score changes
-    correct = (labels == 0).sum() + np.cumsum(np.where(labels == 1, 1, -1))
-    ends = np.flatnonzero(np.r_[np.diff(scores) != 0, True])
-    share = correct[ends] / len(labels)
-    good = ends[share >= accuracy]
-    return float(scores[good[-1] if len(good) else ends[share.argmax()]])
 
 
 class TrustModel:
@@ -82,7 +67,8 @@ class TrustModel:
             oof[held] = self._predict([make().fit(X.iloc[train], y[train]) for make in LEARNERS[self.learner]],
                                       X.iloc[held])
         self.oof_ = pd.Series(oof, index=ids)
-        self.cutoff = pick_cutoff(oof, y)
+        cutoff = cutoff_for_accuracy(y, oof, ACCURACY_TARGET)
+        self.cutoff = 0.5 if cutoff is None else cutoff
         self.models_ = [make().fit(X, y) for make in LEARNERS[self.learner]]
         self.typical_ = X.median()
         return self
