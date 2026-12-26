@@ -1,3 +1,4 @@
+import json
 import tempfile
 import sys
 import unittest
@@ -140,6 +141,8 @@ class ConfigCompatibilityTests(unittest.TestCase):
     def test_deploy_persists_architecture_and_legacy_config_defaults_to_agno(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             store_path = Path(temp_dir) / "agent_configs.json"
+            # A version saved before architectures existed has no "architecture" key.
+            store_path.write_text(json.dumps({"versions": [{"version": "v0"}], "active": "v0"}))
             with patch.object(config_store, "STORE_PATH", str(store_path)):
                 config_store.deploy_new_version(
                     system_prompt=SYSTEM_PROMPT,

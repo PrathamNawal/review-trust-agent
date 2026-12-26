@@ -146,6 +146,10 @@ def evidence_for_architecture(toolbox, review, architecture):
     if architecture == "jev":
         evidence = build_time_aware_evidence(toolbox, review, EVIDENCE_SOURCES)
         note = ("Evidence uses only reviews dated before this one — the same evidence Jev receives.")
+    elif architecture == "trained":
+        evidence = build_time_aware_evidence(toolbox, review, EVIDENCE_SOURCES)
+        note = ("Evidence uses only reviews dated before this one. The trained model works from its "
+                "own measurements of the same history and lists its reasons with its result.")
     else:
         evidence = legacy_evidence(toolbox, review)
         note = ("Evidence excludes only this review itself, so it can include later reviews — "

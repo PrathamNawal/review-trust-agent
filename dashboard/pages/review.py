@@ -5,6 +5,7 @@ import html
 import streamlit as st
 
 from dashboard.keys import get_key
+from dashboard.trained_model import TRAINING_NOTE
 from dashboard.agent_service import investigate_and_log
 from dashboard.decision_policy import compute_routing, ROUTING_LABELS, ROUTING_TONE
 from dashboard.ui_components import (
@@ -85,14 +86,20 @@ def render_human_review(sample, toolbox, active_config, mlflow_tracking,
 def render_agent_review(sample, active_config, provider_presets, judged_review_ids,
                         investigate_and_log, mark_step_done, goto):
     is_jev = active_config.get("architecture") == "jev"
+    is_trained = active_config.get("architecture") == "trained"
     st.title("Investigate a review")
-    if is_jev:
+    if is_trained:
+        st.caption("Choose a Yelp review and let the local trained model rank it. No API key is needed; "
+                   "every result stays in human review.")
+    elif is_jev:
         st.caption("Choose a Yelp review and inspect Jev's advisory label. Every result stays in human review.")
     else:
         st.caption("Choose a Yelp review and inspect the evidence behind the agent's decision.")
 
-    key_env = "TYPESAFE_API_KEY" if is_jev else provider_presets[active_config["provider"]]["api_key_env"]
-    key_present = get_key(key_env)
+    key_env = None
+    if not is_trained:
+        key_env = "TYPESAFE_API_KEY" if is_jev else provider_presets[active_config["provider"]]["api_key_env"]
+    key_present = is_trained or get_key(key_env)
     if not key_present:
         provider_urls = {
             "GROQ_API_KEY": "https://console.groq.com/keys",
@@ -162,7 +169,10 @@ def render_agent_review(sample, active_config, provider_presets, judged_review_i
                         final_result = event
                         status.update(label="Investigation complete", state="complete")
 
-            if final_result and final_result.get("predicted_filtered") is not None:
+            if final_result and is_trained:
+                _render_trained_result(final_result, bool(row["filtered"]))
+                mark_step_done(3)
+            elif final_result and final_result.get("predicted_filtered") is not None:
                 threshold = active_config["confidence_threshold"]
                 predicted_filtered = final_result["predicted_filtered"]
                 confidence = final_result["confidence"]
@@ -224,3 +234,31 @@ def render_agent_review(sample, active_config, provider_presets, judged_review_i
                 st.warning(f"No judgment reached: {final_result.get('reasoning')}")
 
         st.caption("Completed investigations are available in the Analyst Queue.")
+
+
+def _render_trained_result(result, true_filtered):
+    """A rank and reasons, never a confidence or a fraud probability. Always goes to a person."""
+    st.divider()
+    if result["in_training"]:
+        st.warning(TRAINING_NOTE)
+    verdict_col, routing_col = st.columns(2)
+    with verdict_col:
+        st.metric("Ranked higher than", f"{result['rank_percentile']}% of past reviews")
+        st.markdown("**Flagged for a closer look**" if result["predicted_filtered"]
+                    else "**Not flagged**")
+    with routing_col:
+        st.caption("Routing decision")
+        render_badge(ROUTING_LABELS["queue"], ROUTING_TONE["queue"])
+        st.caption("The model only ranks reviews. A human must make the decision; no automatic "
+                   "action is taken.")
+    st.markdown("**Top reasons**")
+    st.markdown("\n".join(f"- {reason}" for reason in result["reasons"]) or "No reasons available.")
+    st.caption("A rank is not a probability of fraud. Yelp's `filtered` label is its filter's outcome, "
+               "not proven fraud.")
+    # An expander, not a button: a rerun would drop the result and move to another review.
+    with st.expander("Reveal Yelp's actual answer"):
+        matches = result["predicted_filtered"] == true_filtered
+        (st.success if matches else st.error)(
+            f"{'✓ Matches' if matches else '✗ Does not match'} — actually "
+            f"**{'filtered' if true_filtered else 'recommended'}**.")
+

@@ -8,6 +8,7 @@ from dashboard.agent_architectures import available_architectures
 from dashboard.config_store import DEFAULT_JEV_EVIDENCE_SOURCES, DEFAULT_JEV_PROMPTS
 from dashboard.evaluation import compare_configurations, load_evaluation_reviews
 from dashboard.live_agent import PROVIDER_PRESETS
+from dashboard.trained_model import MODEL_ID, PROVIDER
 
 
 JEV_EVIDENCE_LABELS = {
@@ -88,15 +89,21 @@ def render_configuration(config_store, active_config, mark_step_done, goto):
     if architecture != current_architecture and prefill:
         st.session_state.pop("config_prefill", None)
         defaults = {**active_config}
-    if architecture == "agno" and defaults.get("provider") == "typesafe":
+    if architecture == "agno" and defaults.get("provider") in ("typesafe", "local"):
         defaults.update({"provider": "groq", "model": "openai/gpt-oss-120b", "temperature": 0.2})
 
     experiments = ({key: value for key, value in QUICK_EXPERIMENTS.items()
                     if key.startswith("jev_")} if architecture == "jev" else
                    {key: value for key, value in QUICK_EXPERIMENTS.items()
                     if key in ("cautious", "fast", "claude")})
-    st.markdown("**Guided starting points** — these prefill the candidate; they do not deploy until you choose a deploy button.")
-    exp_cols = st.columns(len(experiments))
+    if architecture == "trained":
+        experiments = {}
+        st.info("The trained model runs on this server and needs **no API key**. It was trained on reviews "
+                "dated up to 2013-12-31 and ranks a review against past reviews; that rank is not a "
+                "probability of fraud. There is nothing to tune, and every result stays in human review.")
+    else:
+        st.markdown("**Guided starting points** — these prefill the candidate; they do not deploy until you choose a deploy button.")
+    exp_cols = st.columns(len(experiments)) if experiments else []
     for col, (key, exp) in zip(exp_cols, experiments.items()):
         with col:
             if st.button(exp["label"], help=exp["help"], key=f"exp_{key}"):
@@ -150,7 +157,16 @@ def render_configuration(config_store, active_config, mark_step_done, goto):
 
     st.divider()
     with st.form("deploy_form"):
-        if architecture == "jev":
+        if architecture == "trained":
+            system_prompt = defaults["system_prompt"]
+            provider, model, temperature = PROVIDER, MODEL_ID, 0.0
+            confidence_threshold = float(defaults["confidence_threshold"])
+            jev_method = defaults.get("jev_method", "choice")
+            jev_threshold = float(defaults.get("jev_threshold", 0.5))
+            jev_prompts = {**DEFAULT_JEV_PROMPTS, **defaults.get("jev_prompts", {})}
+            jev_evidence_sources = list(defaults.get("jev_evidence_sources", DEFAULT_JEV_EVIDENCE_SOURCES))
+            st.caption(f"Model: `{MODEL_ID}`, local. Its flag line is set when it is trained.")
+        elif architecture == "jev":
             system_prompt = defaults["system_prompt"]
             provider, model, temperature = "typesafe", "jev-1.13.0", 0.0
             confidence_threshold = float(defaults["confidence_threshold"])
@@ -265,6 +281,10 @@ def render_configuration(config_store, active_config, mark_step_done, goto):
                 "Use a new untouched evaluation set before making broader performance claims.")
         golden_path = os.path.join(os.path.dirname(__file__), "..", "..", "data", "golden_set.csv")
         golden_reviews = load_evaluation_reviews(golden_path)
+        if "trained" in (architecture, active_config.get("architecture")):
+            n_seen = sum(str(review["date"]) <= "2013-12-31" for review in golden_reviews)
+            st.warning(f"{n_seen} of these {len(golden_reviews)} examples are dated 2013 or earlier, so the "
+                       "trained model learned from them. Its results here are not a fair comparison.")
         sample_sizes = sorted({4, 8, 16, 32, len(golden_reviews)})
         n_reviews = st.selectbox(
             "Evaluation examples", sample_sizes, index=0,
@@ -331,9 +351,11 @@ def render_configuration(config_store, active_config, mark_step_done, goto):
     history = pd.DataFrame([
         {"version": version["version"], "architecture": version.get("architecture", "agno"),
          "provider": version["provider"], "model": version["model"],
-         "decision method": version.get("jev_method", "choice") if version.get("architecture") == "jev" else "Agno",
+         "decision method": version.get("jev_method", "choice") if version.get("architecture") == "jev" else
+                            ("Model's flag line" if version.get("architecture") == "trained" else "Agno"),
          "cutoff": ("—" if version.get("jev_method", "choice") == "choice" else version.get("jev_threshold"))
-                   if version.get("architecture") == "jev" else version["confidence_threshold"],
+                   if version.get("architecture") == "jev" else
+                   ("—" if version.get("architecture") == "trained" else version["confidence_threshold"]),
          "Jev evidence": ", ".join(JEV_EVIDENCE_LABELS.get(source, source)
                                     for source in version.get("jev_evidence_sources", []))
                          if version.get("architecture") == "jev" else "—",
