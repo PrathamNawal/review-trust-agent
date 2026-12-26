@@ -1,0 +1,31 @@
+name: final-eval
+
+# Runs the one-time final evaluation of the trained review model, then fits the model the app ships.
+# final_eval refuses to run if its report already exists, so a second push cannot re-roll the score.
+on:
+  push:
+    branches: [claude/final-eval]
+
+permissions:
+  contents: write
+
+jobs:
+  final:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -c requirements-ci.txt
+      - run: python -m trust_model.final_eval
+      - run: python -m trust_model.train
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add experiments/trained-model-final.json trust_model/model.pkl
+          git commit -qm "Final evaluation of the trained review model, and the fitted model file"
+          git push -q origin "HEAD:$GITHUB_REF"
