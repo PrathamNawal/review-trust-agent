@@ -1,12 +1,20 @@
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from trust_model import final_eval
+from trust_model.baseline import Baseline, build_features
+from trust_model.data import DEV_END, Data
 from trust_model.metrics import cutoff_for_accuracy, paired_bootstrap, summary
 
 
@@ -30,6 +38,86 @@ class MetricTests(unittest.TestCase):
         diff, low, high = paired_bootstrap(y, y + noise * .1, noise, np.arange(200) // 2, roc_auc_score, n=200)
         self.assertTrue(0 < low <= diff <= high)
         self.assertEqual(paired_bootstrap(y, noise, noise, np.arange(200), roc_auc_score, n=50), (0, 0, 0))
+
+
+def made_up(n=240):
+    """Reviews 2010-2014: odd reviewers are filtered and write differently."""
+    rng = np.random.default_rng(0)
+    user = np.arange(n) // 2
+    bad = user % 2 == 1
+    index = pd.DataFrame({
+        "user_id": user, "prod_id": rng.integers(0, 6, n), "rating": rng.integers(1, 6, n).astype(float),
+        "date": pd.to_datetime([f"{2010 + (i // 2) % 5}-{1 + i % 12:02d}-15" for i in range(n)]),
+        "review_text": [("amazing best ever!" if b else "the soup was fine today.") + f" visit {i % 7}"
+                        for i, b in enumerate(bad)],
+        "filtered": bad})
+    # every tenth reviewer has a second row that is outside the sample (feeds split B)
+    return Data(index, [i for i in range(n) if not (i % 2 == 1 and (i // 2) % 10 == 4)])
+
+
+class BaselineTests(unittest.TestCase):
+    def test_features_and_fit_ignore_labels_and_later_rows(self):
+        data = made_up()
+        split = data.folds()[0]
+        later = data.index.copy()
+        after = later["date"] > pd.Timestamp("2012-12-31")
+        later.loc[after, ["rating", "review_text", "filtered"]] = [1.0, "changed words entirely", True]
+        untouched = split.test  # dated 2012
+        with tempfile.TemporaryDirectory() as cache:
+            cache = Path(cache)
+            a, b = (build_features(d, untouched, cache) for d in (data, Data(later, data.sample_ids)))
+            pd.testing.assert_frame_equal(a, b)
+            for name, width in (("baseline17", 17), ("baseline39", 39)):
+                one, two = (Baseline(name, cache).fit(d, split) for d in (data, Data(later, data.sample_ids)))
+                self.assertEqual(one.model[0].n_features_in_, width)
+                np.testing.assert_allclose(one.score(data, untouched), two.score(data, untouched))
+                self.assertGreater(roc_auc_score(data.labels(untouched), one.score(data, untouched)), .9)
+
+
+class Stub:
+    """Scores by exclamation mark; fails if it is ever shown a 2014 label."""
+    cutoff = .5
+
+    def fit(self, data, split):
+        assert not data.index.loc[data.index["date"] > DEV_END, "filtered"].any()
+        return self
+
+    def score(self, data, ids):
+        return data.index.loc[ids, "review_text"].str.contains("!").to_numpy(dtype=float)
+
+
+class FinalEvalTests(unittest.TestCase):
+    def test_scores_once_from_a_clean_tree_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, cache = Path(tmp) / "repo", Path(tmp) / "cache"
+            root.mkdir()
+
+            def git(*args):
+                subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                               check=True, capture_output=True)
+
+            git("init", "-q")
+            git("commit", "-q", "--allow-empty", "-m", "frozen")
+            data = made_up()
+            models = {"TrustModel": Stub, "baseline17": partial(Baseline, "baseline17", cache)}
+
+            (root / "uncommitted.py").write_text("x")
+            with self.assertRaisesRegex(SystemExit, "not clean"):
+                final_eval.main(data, models, root, n=50)
+            (root / "uncommitted.py").unlink()
+
+            final_eval.main(data, models, root, n=50)
+            report = json.loads((root / final_eval.REPORT).read_text())
+            a, b = report["splits"].values()
+            self.assertGreater(b["n"], 0)
+            self.assertEqual(a["models"]["TrustModel"]["recall"], 1)
+            self.assertIsNotNone(a["models"]["baseline17"]["cutoff"])
+            self.assertEqual(len(a["paired"]["TrustModel minus baseline17"]["recall"]), 3)
+
+            git("add", "-A")
+            git("commit", "-q", "-m", "report")
+            with self.assertRaisesRegex(SystemExit, "exists"):
+                final_eval.main(data, models, root, n=50)
 
 
 if __name__ == "__main__":

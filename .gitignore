@@ -8,3 +8,4 @@ data/yelpzip_eval/
 __pycache__/
 *.pyc
 .DS_Store
+data/trust_cache/

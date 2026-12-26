@@ -44,19 +44,38 @@ def cutoff_for_accuracy(y, score, floor):
     return float(np.nextafter(ranked[0], np.inf)) if (y == 0).mean() >= floor else None
 
 
+def _resamples(groups, n, seed):
+    """Row positions of `n` resamples of whole groups."""
+    codes = pd.factorize(np.asarray(groups))[0]
+    rows = np.split(np.argsort(codes, kind="stable"), np.cumsum(np.bincount(codes))[:-1])
+    rng = np.random.default_rng(seed)
+    for _ in range(n):
+        yield np.concatenate([rows[i] for i in rng.integers(0, len(rows), len(rows))])
+
+
+def _interval(values):
+    values = [v for v in values if np.isfinite(v)]
+    if not values:
+        return float("nan"), float("nan")
+    low, high = np.percentile(values, [2.5, 97.5])
+    return float(low), float(high)
+
+
+def bootstrap_interval(y, score, groups, metric, n=1000, seed=0):
+    """(value, low, high): 95% interval of metric(y, score), resampling whole reviewers (`groups`)."""
+    y, score = np.asarray(y), np.asarray(score, dtype=float)
+    values = [metric(y[take], score[take]) for take in _resamples(groups, n, seed) if 0 < y[take].sum() < len(take)]
+    return (float(metric(y, score)), *_interval(values))
+
+
 def paired_bootstrap(y, score_a, score_b, groups, metric, n=1000, seed=0):
     """metric(y, a) - metric(y, b) with a 95% interval, resampling whole reviewers (`groups`).
 
     `metric(y, score) -> float`. A score may be a 0/1 flag, so two rules with different cutoffs can be
-    compared. Resamples where the metric is undefined are skipped. Returns (difference, low, high).
+    compared. Resamples where the metric is undefined (one class, or NaN) are skipped.
+    Returns (difference, low, high).
     """
     y, a, b = np.asarray(y), np.asarray(score_a, dtype=float), np.asarray(score_b, dtype=float)
-    codes = pd.factorize(np.asarray(groups))[0]
-    rows = np.split(np.argsort(codes, kind="stable"), np.cumsum(np.bincount(codes))[:-1])
-    rng, diffs = np.random.default_rng(seed), []
-    for _ in range(n):
-        take = np.concatenate([rows[i] for i in rng.integers(0, len(rows), len(rows))])
-        if 0 < y[take].sum() < len(take):
-            diffs.append(metric(y[take], a[take]) - metric(y[take], b[take]))
-    low, high = np.percentile(diffs, [2.5, 97.5])
-    return float(metric(y, a) - metric(y, b)), float(low), float(high)
+    diffs = [metric(y[take], a[take]) - metric(y[take], b[take])
+             for take in _resamples(groups, n, seed) if 0 < y[take].sum() < len(take)]
+    return (float(metric(y, a) - metric(y, b)), *_interval(diffs))
