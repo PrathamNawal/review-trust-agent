@@ -15,7 +15,7 @@ from dashboard.live_agent import get_toolbox
 NAME = "trained"
 PROVIDER, MODEL_ID = "local", "trust-model"
 WAITING = ("Getting the trained model ready. If no saved copy matches this computer, it is trained "
-           "once from the bundled data, which can take a few minutes…")
+           "once from the bundled data, which can take 15 minutes or more…")
 TRAINING_NOTE = ("This review was part of the model's training data, so this result is not a fair "
                  "test of the model.")
 

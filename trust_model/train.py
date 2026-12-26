@@ -24,9 +24,11 @@ MAX_BYTES = 10 * 1024 * 1024  # larger than this is not committed
 
 def fingerprint() -> dict:
     digest = hashlib.sha256()
-    sources = sorted(p for p in (ROOT / "trust_model").glob("*.py") if p.name != "train.py")
+    # only the files that shape a fitted model: editing evaluation code must not discard it
+    sources = [ROOT / "trust_model" / f"{name}.py" for name in ("data", "features", "metrics", "model", "text")]
     for path in (*sources, ROOT / "data" / "full_index.pkl.gz", ROOT / "data" / "sample.csv"):
-        digest.update(path.read_bytes())
+        if path.exists():
+            digest.update(path.read_bytes())
     return {
         "python": ".".join(platform.python_version_tuple()[:2]),
         "numpy": np.__version__, "pandas": pd.__version__,
