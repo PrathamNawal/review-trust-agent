@@ -76,6 +76,7 @@ def render_analyst_queue(sample, toolbox, active_config, mlflow_tracking, judged
             routing = compute_routing(predicted_filtered, confidence, threshold)
             is_jev = active_config.get("architecture") == "jev"
             jev_method = active_config.get("jev_method", "choice").title()
+            is_trained = active_config.get("architecture") == "trained"
             confidence_display = (
                 f"Jev {jev_method} · experimental" if is_jev else
                 (f"{confidence:.0%} confidence" if confidence is not None else "confidence not calibrated")
@@ -85,13 +86,14 @@ def render_analyst_queue(sample, toolbox, active_config, mlflow_tracking, judged
             with verdict_col:
                 st.metric(
                     f"Agent's verdict · Jev {jev_method} (experimental)" if is_jev else "Agent's verdict",
-                    "Likely fake" if predicted_filtered else "Likely genuine",
-                    None if is_jev else confidence_display,
+                    ("Flagged for a closer look" if predicted_filtered else "Not flagged") if is_trained
+                    else ("Likely fake" if predicted_filtered else "Likely genuine"),
+                    None if is_jev or is_trained else confidence_display,
                 )
             with routing_col:
                 st.caption("Agent's routing")
                 render_badge(ROUTING_LABELS[routing], ROUTING_TONE[routing])
-                if is_jev:
+                if is_jev or is_trained:
                     st.caption("Advisory result; a human makes the decision.")
             st.markdown(f"**Primary signal:** {agent_judgment['primary_signal']}")
             st.markdown(f"**Agent's reasoning:** {agent_judgment['reasoning'] or '*(not recorded)*'}")
@@ -174,6 +176,8 @@ def render_check_my_review(sample, active_config, mlflow_tracking, investigate_a
         elif routing == "queue":
             if active_config.get("architecture") == "jev":
                 st.warning("🟡 Jev's result is advisory and waiting for a human reviewer's decision; no automatic action was taken.")
+            elif active_config.get("architecture") == "trained":
+                st.warning("🟡 The trained model's result is advisory and waiting for a human reviewer's decision; no automatic action was taken.")
             else:
                 st.warning("🟡 Your review is flagged and waiting on a human reviewer's decision.")
         else:
