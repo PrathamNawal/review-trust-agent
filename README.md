@@ -6,10 +6,11 @@ decisions to a human reviewer.
 
 [Try the live dashboard](https://review-trust-agent.streamlit.app/) ·
 [Read the product case study](PRODUCT_CASE_STUDY.md) ·
-[Read the experiment report](experiments/jev-recall-experiment-report.md)
+[Read the experiment report](experiments/jev-recall-experiment-report.md) ·
+[Trained model result](experiments/trained-model-report.md)
 
-**Evaluation snapshot:** 2026-10-18 · **Status:** research prototype; Jev is advisory and
-requires human review.
+**Evaluation snapshot:** 2026-12-26 · **Status:** research prototype; every recommendation is advisory and
+requires human review. **The goal (20% of filtered reviews found at 85% accuracy) has not been met.**
 
 ## The problem
 
@@ -83,16 +84,30 @@ evaluation data and setup described in the [experiment report](experiments/jev-r
 The 3,000-review Jev holdout is consumed; the 961-case interim holdout is also consumed
 for tuning. A new candidate needs a new untouched evaluation set.
 
+### Trained model (December 2026)
+
+A model trained on review text and each reviewer's earlier activity, with no API key needed. Scored once on 1,489
+reviews from 2014 on (12% filtered), with the cutoff fixed beforehand:
+
+| Model | Found | Accuracy | Ranking score (AUROC) |
+|---|---:|---:|---:|
+| New trained model | 8.4% | 87.8% | 0.788 |
+| Earlier 39-feature logistic model | 5.1% | 88.0% | 0.753 |
+
+It ranks reviews better (+0.035, 95% interval +0.016 to +0.054). The extra reviews found could be luck on this set,
+and it is still far from 20%. These rows are not comparable with the table above, which used different reviews.
+Details and limits: [trained model report](experiments/trained-model-report.md).
+
 ## What I learned and what comes next
 
 - A small batch can produce an encouraging number without showing that a policy
   generalizes. Preserve a locked holdout and report sample size with every metric.
 - High accuracy can coexist with poor recall on an imbalanced dataset. Report recall,
   false positives, and queue rate alongside accuracy.
-- Changing the agent's prompt or decision primitive did not reach the joint target in the
-  measured evaluations. The next research direction is to test supervised YelpZip
-  activity and graph features, with Jev used for structured evidence extraction only if
-  it adds measurable value.
+- Changing the agent's prompt or decision primitive did not reach the joint target. A supervised model on reviewer
+  activity and text ranks better, but at a safe cutoff still flags few reviews.
+- Next: agree how large a review queue an analyst can handle, set the cutoff from that on development years, and
+  test it on reviews no earlier run has used.
 - Keep every Jev decision under human review until a fresh evaluation supports a safer
   policy and confidence calibration is validated.
 
@@ -104,8 +119,8 @@ matrices, confidence intervals, development runs, cost estimates, and limitation
 
 - **Human Review**, **System Config**, and **Performance Tracking** work without an API
   key.
-- **Agent Review** uses experimental Jev Choice by default and requires a TypeSafe API
-  key. In **Play — Tweak the Agent**, configure Jev Choice, Score, or Noul, edit
+- **Agent Review** uses the trained model by default and needs no key. Jev Choice is
+  also available with a TypeSafe API key. In **Play — Tweak the Agent**, configure Jev Choice, Score, or Noul, edit
   method-specific instructions, select evidence sources, compare a candidate, and deploy
   it as a version. Score/Noul cutoffs only map model outputs to labels; all Jev results
   stay in human review. Agno is also available with Groq, OpenRouter, Gemini, or Claude
