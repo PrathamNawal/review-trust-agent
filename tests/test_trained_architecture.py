@@ -122,7 +122,9 @@ class ConfigAndPageTests(TrainedModelCase):
         self.assertFalse(button.disabled)
         button.click().run()
         self.assertFalse(app.exception, app.exception)
-        self.assertFalse(app.error, [e.value for e in app.error])
+        # "Does not match" (the reveal against Yelp's label) is also an st.error, and depends on the review drawn.
+        failures = [e.value for e in app.error if not e.value.startswith("✗")]
+        self.assertFalse(failures)
         self.assertTrue(any(m.label == "Ranked higher than" for m in app.metric))
         self.log.assert_called_once()
         self.assertIsNone(self.log.call_args.kwargs["confidence"])
