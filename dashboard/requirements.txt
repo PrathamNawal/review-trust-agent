@@ -2,6 +2,7 @@ streamlit>=1.62
 mlflow>=3.15
 pandas
 scikit-learn
+lightgbm>=4.7
 agno>=3.0
 groq
 openai>=3.6

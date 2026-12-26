@@ -10,6 +10,7 @@ import hashlib
 import pickle
 import platform
 
+import lightgbm
 import numpy as np
 import pandas as pd
 import scipy
@@ -30,6 +31,7 @@ def fingerprint() -> dict:
         "python": ".".join(platform.python_version_tuple()[:2]),
         "numpy": np.__version__, "pandas": pd.__version__,
         "scikit-learn": sklearn.__version__, "scipy": scipy.__version__,
+        "lightgbm": lightgbm.__version__,
         "code_and_data": digest.hexdigest(),
     }
 
