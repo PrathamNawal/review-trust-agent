@@ -16,6 +16,7 @@ from trust_model import final_eval
 from trust_model.baseline import Baseline, build_features
 from trust_model.data import DEV_END, Data
 from trust_model.metrics import cutoff_for_accuracy, paired_bootstrap, summary
+from trust_model.model import pick_cutoff
 
 
 class MetricTests(unittest.TestCase):
@@ -86,7 +87,22 @@ class Stub:
         return data.index.loc[ids, "review_text"].str.contains("!").to_numpy(dtype=float)
 
 
+class Ranked:
+    def fit(self, data, split):
+        return self
+
+    def score(self, data, ids):
+        return np.random.default_rng(2).random(len(ids)) + data.labels(ids).to_numpy()
+
+
 class FinalEvalTests(unittest.TestCase):
+    def test_baseline_cutoffs_follow_the_model_s_rule(self):
+        data = made_up()
+        scores = [Ranked().score(data, s.test) for s in data.folds()]
+        labels = [data.labels(s.test) for s in data.folds()]
+        self.assertEqual(final_eval.development_cutoff(Ranked, data),
+                         pick_cutoff(np.concatenate(labels), np.concatenate(scores)))
+
     def test_scores_once_from_a_clean_tree_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, cache = Path(tmp) / "repo", Path(tmp) / "cache"

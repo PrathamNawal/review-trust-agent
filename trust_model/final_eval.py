@@ -4,7 +4,7 @@
 
 It refuses to run if its report already exists or the git tree is not clean. Nothing is chosen on 2014
 data: each model is fitted on reviews up to 2013, and the baselines' cutoffs come from the development
-folds (TrustModel brings its own `cutoff`). Models are handed data with every 2014+ label blanked.
+folds by the same rule TrustModel uses for its own `cutoff`, so the paired comparison is like for like. Models are handed data with every 2014+ label blanked.
 """
 
 import json
@@ -16,7 +16,7 @@ import numpy as np
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 from trust_model.data import DEV_END, ROOT, Data
-from trust_model.metrics import bootstrap_interval, cutoff_for_accuracy, paired_bootstrap, summary
+from trust_model.metrics import bootstrap_interval, paired_bootstrap, summary
 
 REPORT = "experiments/trained-model-final.json"
 FLOOR = 0.85
@@ -24,6 +24,8 @@ MAIN = "TrustModel"
 NOTES = [
     "`filtered` is Yelp's own filter outcome, not proven fraud.",
     "A was already scored by two earlier experiments, so it is not fresh.",
+    "B's reviewers are a subset of A's and labels mostly go by reviewer, so B is not independent evidence.",
+    "The baselines use business history, which in this trimmed index carries information about later reviews.",
     "B has a lower filtered share than the real mix: use it to compare models, not as real-world accuracy.",
     "Intervals are 95% bootstrap intervals resampling reviewers. A difference counts only if its interval excludes zero.",
 ]
@@ -56,13 +58,14 @@ def default_models():
     return {MAIN: TrustModel, "baseline39": partial(Baseline, "baseline39"), "baseline17": partial(Baseline, "baseline17")}
 
 
-def development_cutoff(factory, data, floor=FLOOR):
-    """Highest recall with accuracy >= floor, on the pooled scores of the forward development folds."""
+def development_cutoff(factory, data):
+    """TrustModel's cutoff rule (model.pick_cutoff) on the pooled scores of the forward development folds."""
     labels, scores = [], []
     for split in data.folds():
         scores.append(factory().fit(data, split).score(data, split.test))
         labels.append(data.labels(split.test).to_numpy())
-    return cutoff_for_accuracy(np.concatenate(labels), np.concatenate(scores), floor)
+    from trust_model.model import pick_cutoff
+    return pick_cutoff(np.concatenate(labels), np.concatenate(scores))
 
 
 def _refuse_if_unsafe(root, report):
