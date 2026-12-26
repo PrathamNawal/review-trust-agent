@@ -54,6 +54,8 @@ class TrainedModelCase(unittest.TestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # On a fresh machine the app first loads its historical baselines, which also calls log_judgment.
+        patch.object(mlflow_tracking, "seed_historical_baselines").start()
         self.log = patch.object(mlflow_tracking, "log_judgment").start()
         self.addCleanup(patch.stopall)
         trained_model.load_model.clear()
