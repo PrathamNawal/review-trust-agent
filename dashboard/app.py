@@ -18,6 +18,7 @@ if PROJECT_ROOT not in sys.path:
 from dashboard import config_store, mlflow_tracking  # noqa: E402
 from dashboard.live_agent import get_toolbox, PROVIDER_PRESETS  # noqa: E402
 import dashboard.jev_agent  # noqa: E402,F401 -- registers the Jev architecture
+import dashboard.trained_model  # noqa: E402,F401 -- registers the local model
 from dashboard.keys import set_visitor_key  # noqa: E402
 from dashboard.agent_service import investigate_and_log  # noqa: E402
 from dashboard.ui_components import (
@@ -154,6 +155,7 @@ page = st.sidebar.radio("View", NAV_OPTIONS, key="nav")
 st.sidebar.divider()
 st.sidebar.caption("API KEYS")
 with st.sidebar.expander("🔑 Add your keys", expanded=False):
+    st.caption("The trained model runs without any key.")
     st.caption("A key you type is used for your browser session only. Do not paste API keys into chat or source code.")
     for env_name, label in [("GROQ_API_KEY", "Groq"), ("OPENROUTER_API_KEY", "OpenRouter"),
                              ("GOOGLE_API_KEY", "Gemini"), ("ANTHROPIC_API_KEY", "Claude"),
@@ -173,6 +175,9 @@ if active_config.get("architecture") == "jev":
     st.sidebar.caption(
         f"Decision method: **Jev {active_config.get('jev_method', 'choice').title()} · experimental** · human review required"
     )
+
+elif active_config.get("architecture") == "trained":
+    st.sidebar.caption("Local trained model · **no API key needed** · human review required")
 
 render_progress(NAV_OPTIONS.index(page))
 

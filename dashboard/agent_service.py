@@ -25,6 +25,9 @@ def investigate_and_log(review, config, true_filtered, tracker=None):
             }
             if "confidence_calibrated" in event:
                 extra_tags["confidence_calibrated"] = str(bool(event["confidence_calibrated"])).lower()
+            if event.get("rank_percentile") is not None:
+                extra_tags["rank_percentile"] = str(event["rank_percentile"])
+                extra_tags["in_training"] = str(bool(event.get("in_training"))).lower()
             if event.get("jev_threshold") is not None:
                 extra_tags["decision_threshold"] = str(event["jev_threshold"])
             if event.get("jev_method") is not None:
@@ -46,7 +49,7 @@ def investigate_and_log(review, config, true_filtered, tracker=None):
                 n_tool_calls=n_tool_calls,
                 provider=config.get("provider"),
                 model=config.get("model"),
-                temperature=None if config.get("architecture") == "jev" else config.get("temperature"),
+                temperature=None if config.get("architecture") in ("jev", "trained") else config.get("temperature"),
                 extra_tags=extra_tags,
             )
         yield event

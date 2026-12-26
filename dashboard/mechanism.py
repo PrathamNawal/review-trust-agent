@@ -70,6 +70,8 @@ def describe_mechanism(config):
         return _describe_jev(config)
     if architecture == "agno":
         return _describe_agno(config)
+    if architecture == "trained":
+        return _describe_trained()
     raise ValueError(f"No mechanism description for architecture {architecture!r}.")
 
 
@@ -198,6 +200,59 @@ def _describe_jev(config):
             "body": ("**Nothing, inside the call.** Each review is judged on its own; there is no memory "
                      "and no history carried over. What *is* kept lives outside: each judgment and "
                      "analyst action in MLflow, and each config version."),
+            "source": "On the free public host, saved data resets when the app restarts.",
+        },
+    }
+
+
+# ----------------------------------------------------------------- Trained model
+
+def _describe_trained():
+    # (id, kind, title, diagram line, why, rows)
+    flow = (
+        ("input", "input", "Review in", "a bundled Yelp review",
+         "The model scores reviews from the bundled data. No API key is needed.",
+         [("Runs", "on this server")]),
+        ("history", "evidence", "History", "earlier reviews only",
+         "Measurements are built by code from the review and from reviews dated before it.",
+         [("Never used", "later reviews, or Yelp's label of any other review")]),
+        ("model", "model", "Trained model", "trained to 2013",
+         "A model fitted on reviews dated up to 2013-12-31, then saved.",
+         [("Model", "trust-model (trust_model/model.py)"), ("Training", "python -m trust_model.train")]),
+        ("rank", "output", "Rank and reasons", "not a probability",
+         "The score is shown as a rank among past reviews, with the top reasons in plain words.",
+         [("Calibrated?", "No, it is a ranking and not a probability of fraud")]),
+        ("router", "rule", "Routing rule", "always a human",
+         "Not a model. There is no confidence number, so every result goes to a person.",
+         [("Rule (compute_routing)", "no confidence number → human queue")]),
+        ("human", "human", "Human reviewer", "accept · override",
+         "A person makes the final call: accept, override, or escalate. Each action is logged.",
+         [("Where", "5 · Analyst Queue")]),
+    )
+    return {
+        "architecture": "trained",
+        "name": "Trained model",
+        "intro": ("A model trained on past reviews ranks this one, using only information available "
+                  "before it was written, and says why. A person decides."),
+        "steps": [_step(i, title, kind, title, why, rows, tunable_note="Not a Play setting.")
+                  for i, kind, title, _, why, rows in flow],
+        "default_step": "model",
+        "graph": {
+            "nodes": {i: {"title": title, "body": [line], "kind": kind}
+                      for i, kind, title, line, _, _ in flow},
+            "clusters": [],
+            "edges": [{"src": a[0], "dst": b[0]} for a, b in zip(flow, flow[1:])],
+        },
+        "state_card": {
+            "title": "What goes in, what comes out",
+            "body": "In: one review and the history before it. Out: a rank among past reviews, the top "
+                    "reasons, and whether it is above the model's flag line.",
+            "source": "Read from: `dashboard/trained_model.py`.",
+        },
+        "memory_card": {
+            "title": "What persists between reviews",
+            "body": "The fitted model does not change as you use it. Judgments and analyst actions are "
+                    "kept in MLflow.",
             "source": "On the free public host, saved data resets when the app restarts.",
         },
     }

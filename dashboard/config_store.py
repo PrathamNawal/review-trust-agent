@@ -47,9 +47,20 @@ DEFAULT_CONFIG = {
 }
 
 
+# What a new installation starts on: the local model, because it needs no API key.
+# DEFAULT_CONFIG above stays the source of field values missing from saved versions.
+FRESH_CONFIG = {
+    **DEFAULT_CONFIG,
+    "architecture": "trained",
+    "provider": "local",
+    "model": "trust-model",
+    "reason": "Default to the local trained model (no API key); all outputs require human review.",
+}
+
+
 def _load_raw():
     if not os.path.exists(STORE_PATH):
-        return {"versions": [DEFAULT_CONFIG], "active": "v0"}
+        return {"versions": [FRESH_CONFIG], "active": "v0"}
     with open(STORE_PATH) as f:
         return json.load(f)
 

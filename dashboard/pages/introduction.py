@@ -57,6 +57,16 @@ AGNO_RESULT_NOTE = (
     'model, not calibrated. YelpZip labels are reference labels, not verified fraud ground truth.'
 )
 
+TRAINED_RESULT_NOTE = (
+    '**How to read the result:** The trained model ranks a review against past reviews. The rank is '
+    'not a probability of fraud, and Yelp\'s `filtered` label is its filter\'s outcome, not proven fraud.'
+)
+
+TRAINED_DETAILS = (
+    "The model is trained only on reviews dated up to 2013-12-31 and uses only reviews dated before "
+    "the case. A case that was part of training is marked as such. It needs no API key."
+)
+
 AGNO_DETAILS = (
     "The Agno agent's evidence tools exclude only the review being judged, so they can include "
     "reviews dated after it; the Jev architecture uses only earlier reviews. "
@@ -201,10 +211,13 @@ def _render_page(mech, goto, active_config, presenter=False):
             st.markdown(card["body"])
             st.caption(card["source"])
 
-    is_jev = mech["architecture"] == "jev"
-    st.info(JEV_RESULT_NOTE if is_jev else AGNO_RESULT_NOTE, icon=":material/query_stats:")
+    note, details = {
+        "jev": (JEV_RESULT_NOTE, JEV_DETAILS),
+        "trained": (TRAINED_RESULT_NOTE, TRAINED_DETAILS),
+    }.get(mech["architecture"], (AGNO_RESULT_NOTE, AGNO_DETAILS))
+    st.info(note, icon=":material/query_stats:")
     with st.expander("Evidence and evaluation details", icon=":material/info:"):
-        st.markdown(JEV_DETAILS if is_jev else AGNO_DETAILS)
+        st.markdown(details)
 
     st.caption("Want to see this run on a real review? That's the next two steps — you judge one, "
                "then see it done on the same review. The stages above are built from the active config "
