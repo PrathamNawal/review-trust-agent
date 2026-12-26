@@ -1,12 +1,10 @@
 """Jev architecture adapter for Streamlit's shared investigation contract."""
 
-import os
-from pathlib import Path
-
 from dashboard.agent_architectures import register_architecture
 from dashboard.config_store import DEFAULT_JEV_EVIDENCE_SOURCES, DEFAULT_JEV_PROMPTS
 from dashboard.evidence import MAX_SIMILARITY_TEXTS, build_time_aware_evidence
 from dashboard.jev_model import DECISION_METHODS, JevAPIError, classify_review
+from dashboard.keys import get_key
 from dashboard.live_agent import get_toolbox
 
 
@@ -14,23 +12,7 @@ MODEL_ID = "jev-1.13.0"
 
 
 def get_typesafe_api_key():
-    key = os.environ.get("TYPESAFE_API_KEY")
-    if key:
-        return key
-    try:
-        import streamlit as st
-        key = st.secrets.get("TYPESAFE_API_KEY")
-        if key:
-            return key
-    except Exception:
-        pass
-    env_path = Path(__file__).resolve().parents[1] / ".env"
-    if env_path.is_file():
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("TYPESAFE_API_KEY="):
-                return stripped.split("=", 1)[1].strip().strip("\"'") or None
-    return None
+    return get_key("TYPESAFE_API_KEY")
 
 
 def run_jev_investigation_stream(review, config):

@@ -32,7 +32,6 @@ this was trusted:
 
 import ast
 from copy import deepcopy
-import os
 
 from scripts.tool_schemas import format_review_prompt, dispatch_tool_call, TOOL_DEFS
 from scripts.tools import ToolBox
@@ -42,6 +41,7 @@ from agno.agent import Agent  # noqa: E402
 from agno.tools import tool as agno_tool  # noqa: E402
 from dashboard.agent_architectures import register_architecture
 from dashboard.providers import PROVIDER_PRESETS, build_model
+from dashboard.keys import get_key
 
 MAX_TURNS = 6  # safety cap on model calls per investigation, same bound as before
 
@@ -62,7 +62,7 @@ def get_toolbox():
 
 
 def _require_key(env_name):
-    key = os.environ.get(env_name)
+    key = get_key(env_name)
     if not key:
         raise MissingAPIKey(f"{env_name} is not set. Add it in the sidebar or your environment.")
     return key

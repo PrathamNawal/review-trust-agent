@@ -1,11 +1,10 @@
 """Human-review and live-agent review pages."""
 
 import html
-import os
 
 import streamlit as st
 
-from dashboard.jev_agent import get_typesafe_api_key
+from dashboard.keys import get_key
 from dashboard.agent_service import investigate_and_log
 from dashboard.decision_policy import compute_routing, ROUTING_LABELS, ROUTING_TONE
 from dashboard.ui_components import (
@@ -93,7 +92,7 @@ def render_agent_review(sample, active_config, provider_presets, judged_review_i
         st.caption("Choose a Yelp review and inspect the evidence behind the agent's decision.")
 
     key_env = "TYPESAFE_API_KEY" if is_jev else provider_presets[active_config["provider"]]["api_key_env"]
-    key_present = get_typesafe_api_key() if is_jev else os.environ.get(key_env)
+    key_present = get_key(key_env)
     if not key_present:
         provider_urls = {
             "GROQ_API_KEY": "https://console.groq.com/keys",
