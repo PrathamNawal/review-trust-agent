@@ -1,4 +1,4 @@
-"""The trained review model: past-only signals plus a text score, stacked into one probability.
+"""The trained review model: a text score plus signals from the reviewer's past, in small boosted trees.
 
 It learns to predict Yelp's own `filtered` flag. That is not proof of fraud.
 """
@@ -6,16 +6,13 @@ It learns to predict Yelp's own `filtered` flag. That is not proof of fraud.
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
-from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 from trust_model import features
-from trust_model.metrics import cutoff_for_accuracy
 
-ACCURACY_TARGET = 0.86  # the goal is 85%; one point of margin because the filtered share moves by year
+# The cutoff aims above the 85% accuracy goal at the higher end of the usual filtered share (12-14%,
+# 16% in 2013), because that share moves between years and the scores come from earlier ones.
+FILTERED_SHARE, ACCURACY_FLOOR = 0.14, 0.855
 FOLDS = 5
 
 
@@ -24,65 +21,59 @@ def _text_scorer():
     return TextScorer()
 
 
-def _logistic():
-    return make_pipeline(SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
-                         StandardScaler(), LogisticRegression(C=0.03, max_iter=5000))
-
-
 def _trees():
     return LGBMClassifier(n_estimators=200, learning_rate=0.02, num_leaves=7, min_child_samples=50,
                           subsample=0.8, subsample_freq=1, colsample_bytree=0.7, reg_lambda=5.0,
                           random_state=0, n_jobs=2, verbose=-1)
 
 
-LEARNERS = {"logistic": (_logistic,), "lightgbm": (_trees,), "blend": (_logistic, _trees)}
+def pick_cutoff(labels, scores, share=FILTERED_SHARE, floor=ACCURACY_FLOOR) -> float:
+    """Cutoff (flag when score >= cutoff) with the most recall whose accuracy, at a filtered share of
+    `share`, stays at least `floor`. Uses the true- and false-positive rates, so it does not depend on
+    the share among the rows it was chosen on. Flags nothing if no cutoff qualifies."""
+    labels, scores = np.asarray(labels, int), np.asarray(scores, float)
+    order = np.argsort(-scores, kind="stable")
+    labels, scores = labels[order], scores[order]
+    recall = np.cumsum(labels) / labels.sum()
+    false_rate = np.cumsum(1 - labels) / (1 - labels).sum()
+    ends = np.r_[np.diff(scores) != 0, True]  # tied scores are flagged together
+    good = np.flatnonzero(ends & (share * recall + (1 - share) * (1 - false_rate) >= floor))
+    if not len(good):
+        return float(np.nextafter(scores[0], np.inf))
+    return float(scores[good[np.argmax(recall[good])]])
 
 
 class TrustModel:
-    def __init__(self, learner="blend", columns=features.COLUMNS, use_text=True):
-        self.learner, self.columns, self.use_text = learner, list(columns), use_text
-
-    def fit(self, data, split):
+    def fit(self, data, split) -> "TrustModel":
         ids = pd.Index(split.train)
-        X = features.build(data, ids)[self.columns]
+        X = features.build(data, ids)
         y = data.labels(ids).to_numpy()
         users = data.index.loc[ids, "user_id"].to_numpy()
         folds = list(GroupKFold(FOLDS, shuffle=True, random_state=0).split(X, y, users))
-        if self.use_text:
-            text_users = data.index.loc[split.train_text, "user_id"]
-            out = np.empty(len(ids))
-            for _, held in folds:
-                # this text model has never seen a review by the reviewers it scores
-                rest = split.train_text[~text_users.isin(users[held]).to_numpy()]
-                scorer = _text_scorer()
-                scorer.fit(data, rest)
-                out[held] = scorer.score(data, ids[held])
-            X = X.assign(text_score=out)
-            self.text_ = _text_scorer()
-            self.text_.fit(data, split.train_text)
 
-        # cutoff from scores each row got from a model that did not train on its reviewer
+        text_users = data.index.loc[split.train_text, "user_id"]
+        text = np.empty(len(ids))
+        for _, held in folds:
+            # this text model has never seen a review by the reviewers it scores
+            rest = split.train_text[~text_users.isin(users[held]).to_numpy()]
+            text[held] = _text_scorer().fit(data, rest).score(data, ids[held])
+        X = X.assign(text_score=text)
+
+        # cutoff from scores each row got from trees that did not train on its reviewer
         oof = np.empty(len(ids))
         for train, held in folds:
-            oof[held] = self._predict([make().fit(X.iloc[train], y[train]) for make in LEARNERS[self.learner]],
-                                      X.iloc[held])
-        self.oof_ = pd.Series(oof, index=ids)
-        cutoff = cutoff_for_accuracy(y, oof, ACCURACY_TARGET)
-        self.cutoff = 0.5 if cutoff is None else cutoff
-        self.models_ = [make().fit(X, y) for make in LEARNERS[self.learner]]
+            oof[held] = _trees().fit(X.iloc[train], y[train]).predict_proba(X.iloc[held])[:, 1]
+        self.cutoff = pick_cutoff(y, oof)
+        self.text_ = _text_scorer().fit(data, split.train_text)
+        self.trees_ = _trees().fit(X, y)
         self.typical_ = X.median()
         return self
 
-    @staticmethod
-    def _predict(models, X):
-        return np.mean([m.predict_proba(X)[:, 1] for m in models], axis=0)
-
     def _inputs(self, data, ids):
-        X = features.build(data, ids)[self.columns]
-        return X.assign(text_score=self.text_.score(data, pd.Index(ids))) if self.use_text else X
+        return features.build(data, ids).assign(text_score=self.text_.score(data, pd.Index(ids)))
 
     def score(self, data, ids) -> np.ndarray:
-        return self._predict(self.models_, self._inputs(data, ids))
+        return self.trees_.predict_proba(self._inputs(data, ids))[:, 1]
 
     def explain(self, data, review_id, top=4) -> list[tuple[str, str, float]]:
         """The strongest reasons behind one score: (plain reason, "raises" or "lowers", strength 0-1).
@@ -90,16 +81,7 @@ class TrustModel:
         Strength is this reason's share of everything pushing the score either way.
         """
         X = self._inputs(data, [review_id])
-        pushes = pd.Series(0.0, index=X.columns)
-        for model in self.models_:  # log-odds contributions, averaged over the learners
-            if isinstance(model, LGBMClassifier):
-                part = model.predict(X, pred_contrib=True)[0][:-1]
-            else:
-                imputer, scaler, logistic = (step for _, step in model.steps)
-                terms = scaler.transform(imputer.transform(X))[0] * logistic.coef_[0]
-                part = terms[: X.shape[1]].copy()
-                part[imputer.indicator_.features_] += terms[X.shape[1]:]  # "was missing" flags
-            pushes += part / len(self.models_)
+        pushes = pd.Series(self.trees_.predict(X, pred_contrib=True)[0][:-1], index=X.columns)  # log-odds
         row, reasons = X.iloc[0], {}
         for column, push in pushes.items():
             phrase = _phrase(column, row, self.typical_)
@@ -116,26 +98,12 @@ _REASONS = (
         if r["text_score"] > t["text_score"] else "Wording is like reviews that were kept"),
     (("rev_prior_log",), lambda r, t: _count("Reviewer had {} earlier reviews", r["rev_prior_log"])),
     (("rev_days_since_first_log", "rev_days_since_prev_log", "rev_min_gap_log"),
-        lambda r, t: _ago("Reviewer", r["rev_days_since_prev_log"])),
+        lambda r, t: _ago(r)),
     (("rev_tempo", "rev_last_7d", "rev_last_30d", "rev_max_in_7d", "rev_max_per_day", "rev_multi_day_share"),
         lambda r, t: "Reviewer's pace of posting" + _bursty(r)),
-    (("rev_avg_rating", "rev_rating_std", "rev_extreme_share", "rev_same_rating_share", "rev_own_rating_dev",
-      "rev_vs_biz_avg", "rev_vs_biz_abs"), lambda r, t: "Reviewer's past star ratings"),
-    (("rev_quiet_biz_share",), lambda r, t: "How busy the places this reviewer reviewed before were"),
+    (("rev_avg_rating", "rev_rating_std", "rev_extreme_share", "rev_same_rating_share", "rev_own_rating_dev"),
+        lambda r, t: "Reviewer's past star ratings"),
     (("rev_text_max_sim", "rev_text_mean_sim"), lambda r, t: "How closely the text repeats the reviewer's earlier ones"),
-    (("biz_text_max_sim", "biz_text_mean_sim"), lambda r, t: "How closely the text echoes other reviews of this business"),
-    (("biz_last_30d_log", "biz_last_90d_log", "biz_burst", "biz_shift_30d", "biz_shift_90d",
-      "biz_days_since_prev_log"), lambda r, t: "Recent activity and rating changes at this business"),
-    (("biz_recent_first_timer_share", "biz_recent_agreeing_first_timers"),
-        lambda r, t: "How many of the business's recent reviewers were new"),
-    (("biz_prior_log", "biz_days_since_first_log", "biz_rating_std", "biz_extreme_share"),
-        lambda r, t: "The business's review history"),
-    (("biz_avg_rating", "biz_own_minus_avg", "biz_own_dev"), lambda r, t: _versus(r)),
-    (("own_rating", "own_extreme"), lambda r, t: f"Gives {r['own_rating']:.0f} stars"),
-    (("own_len_log", "own_words_log"), lambda r, t: _count("Review is {} words long", r["own_words_log"])),
-    (("own_exclaim_rate", "own_caps_share", "own_digit_share", "own_word_len", "own_sentence_len",
-      "own_first_person", "own_second_person"), lambda r, t: "Writing style (punctuation, capitals, pronouns)"),
-    (("own_weekend",), lambda r, t: "Posted on a weekend" if r["own_weekend"] else "Posted on a weekday"),
 )
 _SENTENCE = {column: say for columns, say in _REASONS for column in columns}
 
@@ -144,10 +112,8 @@ def _count(sentence, logged):
     return sentence.format("an unknown number of" if np.isnan(logged) else int(round(np.expm1(logged))))
 
 
-def _ago(who, logged):
-    if np.isnan(logged):
-        return f"{who} has no earlier review on record"
-    return f"{who} last posted {int(round(np.expm1(logged)))} days before this"
+def _ago(r):
+    return f"Reviewer last posted {int(round(np.expm1(r['rev_days_since_prev_log'])))} days before this"
 
 
 def _bursty(r):
@@ -155,14 +121,10 @@ def _bursty(r):
     return "" if np.isnan(week) else f" ({int(week)} other reviews in the week before)"
 
 
-def _versus(r):
-    gap = r.get("biz_own_minus_avg", np.nan)
-    if np.isnan(gap):
-        return "No earlier rating of this business to compare with"
-    if abs(gap) < 0.5:
-        return "Rating agrees with the business's average"
-    return f"Rating is {abs(gap):.1f} stars {'above' if gap > 0 else 'below'} the business's average"
-
-
 def _phrase(column, row, typical):
+    if column.startswith("rev_"):  # with no history, every reviewer signal says that one thing
+        if np.isnan(row["rev_prior_log"]):
+            return "Reviewer's history is not available"
+        if row["rev_prior_log"] == 0:
+            return "Reviewer has no earlier review on record"
     return _SENTENCE[column](row, typical)
